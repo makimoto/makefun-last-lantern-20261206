@@ -97,7 +97,9 @@ h1 {
 }
 
 @media (hover: hover) {
-  .hotspot { cursor: none; }
+  /* Keep the real pointer visible alongside the floating verb tag: inside
+     a large hotspot the tag alone leaves the true click point unclear. */
+  .hotspot { cursor: pointer; }
 }
 
 .hotspot:focus-visible { outline-offset: -2px; }
@@ -107,8 +109,8 @@ h1 {
   left: var(--mark-x);
   top: var(--mark-y);
   display: grid;
-  width: 1.42cqw;
-  height: 1.42cqw;
+  width: 1.8cqw;
+  height: 1.8cqw;
   border: 1px solid #f8d598c7;
   border-radius: 50%;
   background: #102122ce;
@@ -153,7 +155,7 @@ h1 {
   border-radius: 0.24cqw;
   color: #f8e2b9;
   background: #142424de;
-  font-size: 1.28cqw;
+  font-size: 1.5cqw;
   font-weight: 650;
   line-height: 1.15;
   text-shadow: 0 1px 1px #101b1b;

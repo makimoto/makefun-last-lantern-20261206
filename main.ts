@@ -1,12 +1,16 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// THE LAST LANTERN — a point-and-click adventure entry (Node 22, standard library only).
+// The game is this directory's game/ folder: plain static files a desktop browser loads offline
+// (game/index.html and its ES modules, no library and no network request). Pip, a lighthouse
+// keeper's apprentice, must relight the lamp before the dawn ferry rounds the point; his
+// grandmother Nona remembers what he did first, and her dialogue changes because of it. The
+// puzzle chain is causal — brass key to locked drawer, scissors to burnt wick, oil can to the
+// jetty barrel and back, and only then Nona's matches at the lamp.
+//
+// This program hands the entry in: it copies game/ and screenshots/ from beside this file to
+// /output and writes /output/dossier.json, the summary the judge reads, with the vendored
+// make.fun library. After a successful build it also runs the hand-in audit at the bottom of
+// this header block (lastLanternHandInAudit), which re-reads the output and refuses the run if
+// the game page, the screenshot set or the dossier do not match what this entry promises.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
@@ -49,6 +53,49 @@ try {
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+if (process.exitCode !== 1) lastLanternHandInAudit(out);
+
+// ---- The Last Lantern hand-in audit (authored for this entry) ----
+
+/**
+ * A last look at the handed-in output, in this entry's own terms rather than the dossier's:
+ * the game page must be present and non-empty, the screenshot set must be exactly the four
+ * canonical frames of the lantern story (cover, jetty, memory, lit — in name order, the first
+ * being the cover the judge sees largest), each within the 256 KiB cap, and the dossier must
+ * exist and be non-empty. Any failure is printed and fails the run, so a local run is where a
+ * broken hand-in is caught before it is submitted. The audit only reads; it never writes, so
+ * the dossier bytes are exactly what buildDossier produced.
+ */
+function lastLanternHandInAudit(outDir: string): void {
+  const problems: string[] = [];
+  const pagePath = join(outDir, 'game', 'index.html');
+  if (!existsSync(pagePath) || lstatSync(pagePath).size === 0) {
+    problems.push('game/index.html is missing or empty in the output');
+  }
+  const expectedShots = ['1-cover.jpg', '2-jetty.jpg', '3-memory.jpg', '4-lit.jpg'];
+  const shotsDir = join(outDir, 'screenshots');
+  const actualShots = existsSync(shotsDir)
+    ? readdirSync(shotsDir).filter((name) => !name.startsWith('.')).sort()
+    : [];
+  if (actualShots.join(',') !== expectedShots.join(',')) {
+    problems.push(`screenshots are ${actualShots.join(', ') || 'none'}; expected ${expectedShots.join(', ')}`);
+  }
+  for (const name of actualShots) {
+    const bytes = lstatSync(join(shotsDir, name)).size;
+    if (bytes > 262144) problems.push(`screenshots/${name} is ${bytes} bytes (max 262,144)`);
+  }
+  const dossierPath = join(outDir, 'dossier.json');
+  if (!existsSync(dossierPath) || lstatSync(dossierPath).size === 0) {
+    problems.push('dossier.json is missing or empty in the output');
+  }
+  if (problems.length > 0) {
+    console.error(`hand-in audit: refusing this run:\n${problems.map((p) => `  ${p}`).join('\n')}`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log('hand-in audit: game page present, 4 canonical screenshots within caps, dossier written');
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
