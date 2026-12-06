@@ -1,134 +1,205 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+(() => {
+  'use strict';
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
+  const {
+    width, height, pickupTime, scenes, createStory, createInventory, createPuzzles,
+    createWalker, loadArt, createRenderer, createAudio, replayShot,
+  } = window.Lantern;
 
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+  function createGame(playSound) {
+    let story;
+    let inventory;
+    let puzzles;
+    let walker;
+    let scene;
+    let time;
+    let changedAt;
+    let litAt;
+    let hover;
+    let banner;
 
-const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
-
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
-  }
-}
-
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
-}
-
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
+    function restart() {
+      story = createStory();
+      inventory = createInventory();
+      puzzles = createPuzzles(story, inventory);
+      scene = 'room';
+      walker = createWalker(scenes.room.start);
+      time = 0;
+      changedAt = -Infinity;
+      litAt = null;
+      hover = null;
+      banner = null;
     }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
 
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
+    function travel(next) {
+      scene = next;
+      walker.place(scenes[scene].entrance);
+      changedAt = time;
+      hover = null;
+      banner = null;
+      playSound('exit');
     }
-  }
 
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
+    function activate(id, instant = false) {
+      if (story.lit) return;
+      const hotspot = scenes[scene].hotspots[id];
+      if (!hotspot) return;
+      if (instant && hotspot.exit) {
+        travel(hotspot.exit);
+        return;
       }
-    } else {
-      accumulator = 0;
+      const item = inventory.selected;
+      walker.go(hotspot.walk, () => {
+        if (hotspot.exit) {
+          travel(hotspot.exit);
+          return;
+        }
+        const result = puzzles.interact(id, item);
+        if (result.item) banner = { item: result.item, until: time + pickupTime };
+        if (story.lit) {
+          litAt = time;
+          hover = null;
+          banner = null;
+        }
+        playSound(result.sound);
+      });
     }
-    renderer.draw(world.state, screen, best);
+
+    function move(x, y) {
+      if (story.lit || y < 444) return;
+      const targetX = Math.max(30, Math.min(width - 30, x));
+      const targetY = Math.max(494, Math.min(height - 24, y));
+      const face = Math.sign(targetX - walker.pose.x) || walker.pose.face;
+      walker.go([targetX, targetY, face]);
+    }
+
+    function pointAt(id, point) {
+      const hotspot = scenes[scene].hotspots[id];
+      if (story.lit || !hotspot) {
+        hover = null;
+        return;
+      }
+      const [x, y] = point ?? hotspot.mark;
+      hover = { id, x, y };
+    }
+
+    function tick(milliseconds) {
+      time += milliseconds;
+      walker.tick(milliseconds);
+      if (banner && time >= banner.until) banner = null;
+    }
+
+    restart();
+    return {
+      get story() { return story; },
+      get inventory() { return inventory; },
+      get puzzles() { return puzzles; },
+      get walker() { return walker; },
+      get scene() { return scene; },
+      get time() { return time; },
+      get changedAt() { return changedAt; },
+      get litAt() { return litAt; },
+      get hover() { return hover; },
+      get banner() { return banner; },
+      restart,
+      activate,
+      move,
+      pointAt,
+      tick,
+      select(item) { if (!story.lit) inventory.select(item); },
+      cancelSelection() { inventory.clear(); },
+    };
   }
 
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
+  function play(game, renderer, audio) {
+    const stage = document.getElementById('scene');
+    const targets = document.getElementById('hotspots');
+    const items = document.getElementById('items');
+    let clickScene;
+    let lastFrame = performance.now();
+
+    function point(event) {
+      const bounds = stage.getBoundingClientRect();
+      return [
+        (event.clientX - bounds.left) / bounds.width * width,
+        (event.clientY - bounds.top) / bounds.height * height,
+      ];
     }
+
+    stage.addEventListener('pointermove', (event) => {
+      const target = event.target.closest('[data-hotspot]');
+      game.pointAt(target?.dataset.hotspot, point(event));
+    });
+    stage.addEventListener('pointerleave', () => game.pointAt(null));
+    targets.addEventListener('focusin', (event) => {
+      if (event.target.matches(':focus-visible')) game.pointAt(event.target.dataset.hotspot);
+    });
+    targets.addEventListener('focusout', () => game.pointAt(null));
+
+    stage.addEventListener('click', (event) => {
+      audio.unlock();
+      if (event.detail > 1 && clickScene !== game.scene) return;
+      clickScene = game.scene;
+      if (game.story.lit) {
+        game.restart();
+        return;
+      }
+      const id = event.target.closest('[data-hotspot]')?.dataset.hotspot;
+      if (id) {
+        game.pointAt(id, event.detail ? point(event) : undefined);
+        game.activate(id, event.detail > 1);
+      } else {
+        game.move(...point(event));
+      }
+    });
+
+    items.addEventListener('click', (event) => {
+      const item = event.target.closest('[data-item]')?.dataset.item;
+      if (item) {
+        audio.unlock();
+        game.select(item);
+      }
+    });
+    document.getElementById('light').addEventListener('click', () => {
+      audio.unlock();
+      game.cancelSelection();
+      game.activate('nona');
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') game.cancelSelection();
+    });
+
+    function frame(now) {
+      game.tick(Math.max(0, now - lastFrame));
+      lastFrame = now;
+      renderer.draw(game);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  async function start() {
+    const params = new URLSearchParams(location.search);
+    const requestedSeed = Number.parseInt(params.get('seed'), 10);
+    const seed = Number.isFinite(requestedSeed) ? requestedSeed : 1;
+    const audio = createAudio();
+    const game = createGame(audio.play);
+    const renderer = createRenderer(await loadArt(), seed);
+    const shot = replayShot(game, params.get('shot'));
+
+    renderer.draw(game);
+    if (shot) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        window.__shotReady = true;
+      }));
+    } else {
+      play(game, renderer, audio);
+    }
+  }
+
+  start().catch((error) => {
+    document.getElementById('speaker').textContent = 'Pip';
+    document.getElementById('line').textContent = 'The lighthouse artwork could not be loaded.';
+    console.error(error);
   });
-
-  announce('Block Dodger. Press Space or click to start.');
-  requestAnimationFrame(frame);
-}
-
-if (shot) runShot(shot);
-else runGame();
+})();

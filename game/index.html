@@ -1,19 +1,61 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Block Dodger</title>
-<style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  /* Read aloud, never shown: the status line screen readers announce. */
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081718">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <title>The Last Lantern</title>
+  <script defer src="./src/config.js"></script>
+  <script defer src="./src/scenes.js"></script>
+  <script defer src="./src/story.js"></script>
+  <script defer src="./src/inventory.js"></script>
+  <script defer src="./src/puzzles.js"></script>
+  <script defer src="./src/walk.js"></script>
+  <script defer src="./src/cursor.js"></script>
+  <script defer src="./src/characters.js"></script>
+  <script defer src="./src/render.js"></script>
+  <script defer src="./src/audio.js"></script>
+  <script defer src="./src/shots.js"></script>
+  <script defer src="./src/main.js"></script>
 </head>
 <body>
-<canvas id="game" aria-label="Block Dodger: move the paddle left and right to dodge falling blocks and catch coins"></canvas>
-<p id="status" role="status" aria-live="polite"></p>
-<script type="module" src="./src/main.js"></script>
+  <main id="theatre">
+    <section id="scene" aria-label="Lighthouse scene">
+      <canvas id="view" width="1200" height="600" aria-hidden="true"></canvas>
+      <header class="masthead">
+        <h1>The Last Lantern</h1>
+        <p id="place"></p>
+      </header>
+      <div id="hotspots" aria-label="Hotspots"></div>
+      <div id="pointer" aria-hidden="true" hidden>
+        <canvas width="32" height="32"></canvas>
+        <span></span>
+      </div>
+      <div id="pickup" role="status" hidden>
+        <canvas width="40" height="40" aria-hidden="true"></canvas>
+        <span></span>
+      </div>
+      <button id="ending" type="button" hidden>
+        <strong>The Last Lantern — lit in time.</strong>
+        <span>Click to play again <span aria-hidden="true">↻</span></span>
+      </button>
+    </section>
+    <section class="hud" aria-label="Dialogue and inventory">
+      <div id="dialogue" role="status" aria-live="polite" aria-atomic="true">
+        <span id="speaker"></span>
+        <p id="line"></p>
+      </div>
+      <div class="inventory">
+        <h2>Inventory</h2>
+        <div id="items" aria-label="Inventory items"></div>
+        <div class="actions">
+          <p id="hint"></p>
+          <button id="light" type="button" hidden>Light the lamp <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </section>
+  </main>
 </body>
 </html>
