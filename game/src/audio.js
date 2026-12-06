@@ -1,9 +1,9 @@
-// Tiny WebAudio blips, synthesised on the spot — no audio assets. Each
-// interaction verb gets its own little pitch figure so a click answers
-// with sound as well as motion. The context is only created after the
-// player's first gesture (unlock), as browsers require.
+// Sound without assets: every interaction verb answers with its own
+// little pitch figure, synthesised through WebAudio at the moment of
+// the click. The context is created lazily on the player's first
+// gesture, as browsers require, and stays silent until then.
 
-const BLIPS = {
+const FIGURES = {
   look: [330],
   take: [490, 660],
   use: [390, 520],
@@ -13,30 +13,30 @@ const BLIPS = {
 };
 
 export function createAudio() {
-  let context = null;
+  let ctx = null;
 
   function unlock() {
     if (!window.AudioContext) return;
-    if (!context) context = new AudioContext();
-    if (context.state === 'suspended') context.resume().catch(() => {});
+    if (!ctx) ctx = new AudioContext();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
   }
 
-  function play(soundName) {
-    const figure = BLIPS[soundName];
-    if (!context || context.state !== 'running' || !figure) return;
-    figure.forEach((frequency, index) => {
-      const at = context.currentTime + index * 0.045;
-      const oscillator = context.createOscillator();
-      const envelope = context.createGain();
-      oscillator.type = soundName === 'look' ? 'sine' : 'triangle';
-      oscillator.frequency.value = frequency;
-      envelope.gain.setValueAtTime(0.0001, at);
-      envelope.gain.exponentialRampToValueAtTime(0.035, at + 0.014);
-      envelope.gain.exponentialRampToValueAtTime(0.0001, at + 0.11);
-      oscillator.connect(envelope);
-      envelope.connect(context.destination);
-      oscillator.start(at);
-      oscillator.stop(at + 0.115);
+  function play(name) {
+    const notes = FIGURES[name];
+    if (!ctx || ctx.state !== 'running' || !notes) return;
+    notes.forEach((pitch, step) => {
+      const starts = ctx.currentTime + step * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = name === 'look' ? 'sine' : 'triangle';
+      osc.frequency.value = pitch;
+      gain.gain.setValueAtTime(0.0001, starts);
+      gain.gain.exponentialRampToValueAtTime(0.035, starts + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.0001, starts + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(starts);
+      osc.stop(starts + 0.115);
     });
   }
 

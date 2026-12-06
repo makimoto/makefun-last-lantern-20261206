@@ -1,15 +1,16 @@
-// Shared stage geometry and pacing for The Last Lantern.
-// The canvas is a fixed 1200x600 stage; every other module works in these
-// coordinates and the page scales the stage with container queries.
+// Stage geometry and pacing shared by every module. The stage is a
+// fixed 1200x600 canvas; all coordinates in the game are expressed in
+// that space and the page scales the whole stage to fit its frame.
 
 export const STAGE_WIDTH = 1200;
 export const STAGE_HEIGHT = 600;
 
-// Pip crosses a room quickly: this speed (px per ms, with the depth squash
-// applied in walk.js) plus a hard cap keep any single walk snappy, so a
-// click is answered by an arrival well inside a second.
+// Walking pace, in stage pixels per millisecond before the depth
+// squash walk.js applies. Together with the cap below it keeps any
+// single crossing well inside a second, so a click is answered by an
+// arrival, not by a wait.
 export const WALK_SPEED = 0.87;
 export const MAX_WALK_MS = 760;
 
-// How long a pickup banner ("Full Oil Can acquired") stays on screen.
+// Milliseconds a pickup banner ("Full Oil Can acquired") stays up.
 export const PICKUP_BANNER_MS = 2800;

@@ -1,10 +1,11 @@
-// Entry point and game orchestration: owns the mutable game state
-// (story, inventory, puzzles, walker, scene, clock), routes pointer and
-// keyboard input into it, and runs the render loop. When a ?shot= frame
-// is requested it instead replays the canonical run (shots.js) and flags
-// readiness for the screenshot harness, without wiring live input.
+// Game orchestration. This module owns the one mutable state object —
+// story, inventory, puzzle flags, walker, scene and clock — routes
+// pointer and keyboard input into it, and drives the render loop.
+// With a ?shot= parameter it instead replays the canonical run from
+// shots.js and raises the readiness flag the screenshot harness waits
+// for; live input is never wired in that mode.
 
-import { STAGE_WIDTH, STAGE_HEIGHT, PICKUP_BANNER_MS } from './config.js';
+import { STAGE_WIDTH as VIEW_W, STAGE_HEIGHT as VIEW_H, PICKUP_BANNER_MS } from './config.js';
 import { SCENES } from './scenes.js';
 import { createStory } from './story.js';
 import { createInventory } from './inventory.js';
@@ -14,178 +15,176 @@ import { createAudio } from './audio.js';
 import { loadArt, createRenderer } from './render.js';
 import { replayShot } from './shots.js';
 
-const width = STAGE_WIDTH;
-const height = STAGE_HEIGHT;
-
 export function createGame(playSound) {
-  let story;
-  let inventory;
-  let puzzles;
-  let walker;
-  let scene;
-  let time;
-  let changedAt;
-  let litAt;
-  let hover;
-  let banner;
+  const S = {};
 
-  function restart() {
-    story = createStory();
-    inventory = createInventory();
-    puzzles = createPuzzles(story, inventory);
-    scene = 'room';
-    walker = createWalker(SCENES.room.start);
-    time = 0;
-    changedAt = -Infinity;
-    litAt = null;
-    hover = null;
-    banner = null;
+  function resetWorld() {
+    S.story = createStory();
+    S.inventory = createInventory();
+    S.puzzles = createPuzzles(S.story, S.inventory);
+    S.scene = 'room';
+    S.walker = createWalker(SCENES.room.start);
+    S.time = 0;
+    S.changedAt = -Infinity;
+    S.litAt = null;
+    S.hover = null;
+    S.banner = null;
   }
 
-  function travelTo(nextScene) {
-    scene = nextScene;
-    walker.place(SCENES[scene].entrance);
-    changedAt = time;
-    hover = null;
-    banner = null;
+  function changeScene(next) {
+    S.scene = next;
+    S.walker.place(SCENES[next].entrance);
+    S.changedAt = S.time;
+    S.hover = null;
+    S.banner = null;
     playSound('exit');
   }
 
-  function activate(id, instant = false) {
-    if (story.lit) return;
-    const hotspot = SCENES[scene].hotspots[id];
-    if (!hotspot) return;
-    if (instant && hotspot.exit) {
-      travelTo(hotspot.exit);
+  function arriveAt(hotspot, heldItem) {
+    if (hotspot.exit) {
+      changeScene(hotspot.exit);
       return;
     }
-    const itemInHand = inventory.selected;
-    walker.go(hotspot.walk, () => {
-      if (hotspot.exit) {
-        travelTo(hotspot.exit);
+    const outcome = S.puzzles.interact(hotspot.id, heldItem);
+    if (outcome.item) S.banner = { item: outcome.item, until: S.time + PICKUP_BANNER_MS };
+    if (S.story.lit) {
+      S.litAt = S.time;
+      S.hover = null;
+      S.banner = null;
+    }
+    playSound(outcome.sound);
+  }
+
+  const game = {
+    get story() { return S.story; },
+    get inventory() { return S.inventory; },
+    get puzzles() { return S.puzzles; },
+    get walker() { return S.walker; },
+    get scene() { return S.scene; },
+    get time() { return S.time; },
+    get changedAt() { return S.changedAt; },
+    get litAt() { return S.litAt; },
+    get hover() { return S.hover; },
+    get banner() { return S.banner; },
+
+    restart: resetWorld,
+
+    activate(id, instant = false) {
+      if (S.story.lit) return;
+      const spot = SCENES[S.scene].hotspots[id];
+      if (!spot) return;
+      if (instant && spot.exit) {
+        changeScene(spot.exit);
         return;
       }
-      const outcome = puzzles.interact(id, itemInHand);
-      if (outcome.item) banner = { item: outcome.item, until: time + PICKUP_BANNER_MS };
-      if (story.lit) {
-        litAt = time;
-        hover = null;
-        banner = null;
+      const heldItem = S.inventory.selected;
+      S.walker.go(spot.walk, () => arriveAt({ ...spot, id }, heldItem));
+    },
+
+    move(x, y) {
+      if (S.story.lit || y < 444) return;
+      const tx = Math.max(30, Math.min(VIEW_W - 30, x));
+      const ty = Math.max(494, Math.min(VIEW_H - 24, y));
+      const facing = Math.sign(tx - S.walker.pose.x) || S.walker.pose.face;
+      S.walker.go([tx, ty, facing]);
+    },
+
+    pointAt(id, point) {
+      const spot = id && SCENES[S.scene].hotspots[id];
+      if (S.story.lit || !spot) {
+        S.hover = null;
+        return;
       }
-      playSound(outcome.sound);
-    });
-  }
+      const [hx, hy] = point ?? spot.mark;
+      S.hover = { id, x: hx, y: hy };
+    },
 
-  function walkToPoint(x, y) {
-    if (story.lit || y < 444) return;
-    const targetX = Math.max(30, Math.min(width - 30, x));
-    const targetY = Math.max(494, Math.min(height - 24, y));
-    const face = Math.sign(targetX - walker.pose.x) || walker.pose.face;
-    walker.go([targetX, targetY, face]);
-  }
+    tick(ms) {
+      S.time += ms;
+      S.walker.tick(ms);
+      if (S.banner && S.time >= S.banner.until) S.banner = null;
+    },
 
-  function pointAt(id, point) {
-    const hotspot = id && SCENES[scene].hotspots[id];
-    if (story.lit || !hotspot) {
-      hover = null;
-      return;
-    }
-    const [x, y] = point ?? hotspot.mark;
-    hover = { id, x, y };
-  }
+    select(item) {
+      if (!S.story.lit) S.inventory.select(item);
+    },
 
-  function tick(milliseconds) {
-    time += milliseconds;
-    walker.tick(milliseconds);
-    if (banner && time >= banner.until) banner = null;
-  }
-
-  restart();
-  return {
-    get story() { return story; },
-    get inventory() { return inventory; },
-    get puzzles() { return puzzles; },
-    get walker() { return walker; },
-    get scene() { return scene; },
-    get time() { return time; },
-    get changedAt() { return changedAt; },
-    get litAt() { return litAt; },
-    get hover() { return hover; },
-    get banner() { return banner; },
-    restart,
-    activate,
-    move: walkToPoint,
-    pointAt,
-    tick,
-    select(item) { if (!story.lit) inventory.select(item); },
-    cancelSelection() { inventory.clear(); },
+    cancelSelection() {
+      S.inventory.clear();
+    },
   };
+
+  resetWorld();
+  return game;
 }
 
+let endingShownAt = 0;
+
 function wireInput(game, audio) {
-  const stage = document.getElementById('scene');
-  const targets = document.getElementById('hotspots');
-  const itemStrip = document.getElementById('items');
-  const endingCard = document.getElementById('ending');
-  let sceneOfPreviousClick = null;
+  const stageEl = document.getElementById('scene');
+  const layerEl = document.getElementById('hotspots');
+  const stripEl = document.getElementById('items');
+  const endingEl = document.getElementById('ending');
+  let lastClickScene = null;
 
-  const toStagePoint = (event) => {
-    const bounds = stage.getBoundingClientRect();
+  function stagePoint(event) {
+    const box = stageEl.getBoundingClientRect();
     return [
-      (event.clientX - bounds.left) / bounds.width * width,
-      (event.clientY - bounds.top) / bounds.height * height,
+      (event.clientX - box.left) / box.width * VIEW_W,
+      (event.clientY - box.top) / box.height * VIEW_H,
     ];
-  };
+  }
 
-  stage.addEventListener('pointermove', (event) => {
-    const target = event.target.closest('[data-hotspot]');
-    game.pointAt(target?.dataset.hotspot, toStagePoint(event));
+  stageEl.addEventListener('pointermove', (event) => {
+    const hit = event.target.closest('[data-hotspot]');
+    game.pointAt(hit?.dataset.hotspot, stagePoint(event));
   });
-  stage.addEventListener('pointerleave', () => game.pointAt(null));
-  targets.addEventListener('focusin', (event) => {
+  stageEl.addEventListener('pointerleave', () => game.pointAt(null));
+  layerEl.addEventListener('focusin', (event) => {
     if (event.target.matches(':focus-visible')) game.pointAt(event.target.dataset.hotspot);
   });
-  targets.addEventListener('focusout', () => game.pointAt(null));
+  layerEl.addEventListener('focusout', () => game.pointAt(null));
 
-  stage.addEventListener('click', (event) => {
+  stageEl.addEventListener('click', (event) => {
     audio.unlock();
-    if (game.story.lit) return; // the finale belongs to the ending card alone
-    if (event.detail > 1 && sceneOfPreviousClick !== game.scene) return;
-    sceneOfPreviousClick = game.scene;
-    const id = event.target.closest('[data-hotspot]')?.dataset.hotspot;
-    if (id) {
-      game.pointAt(id, event.detail ? toStagePoint(event) : undefined);
-      game.activate(id, event.detail > 1);
+    // Once the lamp is lit the stage belongs to the ending card; and a
+    // double-click carried over from the previous scene must not land.
+    if (game.story.lit) return;
+    if (event.detail > 1 && lastClickScene !== game.scene) return;
+    lastClickScene = game.scene;
+    const hit = event.target.closest('[data-hotspot]');
+    if (hit) {
+      game.pointAt(hit.dataset.hotspot, event.detail ? stagePoint(event) : undefined);
+      game.activate(hit.dataset.hotspot, event.detail > 1);
     } else {
-      game.move(...toStagePoint(event));
+      game.move(...stagePoint(event));
     }
   });
 
-  // Restarting is the ending card's job only, and never within the first
-  // moments of the finale: a stray second click of the lighting double-
-  // click must not be able to wipe the ending it just produced.
-  endingCard.addEventListener('click', () => {
+  // Only the ending card restarts the game, and only once it has been
+  // on screen a moment — the second click of the double-click that lit
+  // the lamp must never be able to wipe the ending it just produced.
+  endingEl.addEventListener('click', () => {
     if (game.litAt === null) return;
     if (performance.now() - endingShownAt < 900) return;
     game.restart();
   });
 
-  itemStrip.addEventListener('click', (event) => {
-    const item = event.target.closest('[data-item]')?.dataset.item;
-    if (item) {
+  stripEl.addEventListener('click', (event) => {
+    const hit = event.target.closest('[data-item]');
+    if (hit) {
       audio.unlock();
-      game.select(item);
+      game.select(hit.dataset.item);
     }
   });
 
-  // The HUD shortcut does what its label says: it takes Pip to the lamp
-  // with the matches in hand, exactly as selecting them manually would.
+  // The HUD shortcut honours its own label: Pip walks to the lamp with
+  // the matches in hand, exactly as if they had been selected by hand.
   document.getElementById('light').addEventListener('click', () => {
     audio.unlock();
-    if (game.inventory.has('matches')) {
-      if (game.inventory.selected !== 'matches') game.select('matches');
-      game.activate('lamp');
-    }
+    if (!game.inventory.has('matches')) return;
+    if (game.inventory.selected !== 'matches') game.select('matches');
+    game.activate('lamp');
   });
 
   document.addEventListener('keydown', (event) => {
@@ -193,30 +192,26 @@ function wireInput(game, audio) {
   });
 }
 
-let endingShownAt = 0;
-
-function runLiveLoop(game, renderer) {
-  let lastFrame = performance.now();
-  const frame = (now) => {
-    game.tick(Math.max(0, now - lastFrame));
-    lastFrame = now;
-    if (game.story.lit && endingShownAt === 0) endingShownAt = now;
-    if (!game.story.lit) endingShownAt = 0;
+function runFrames(game, renderer) {
+  let previous = performance.now();
+  function frame(now) {
+    game.tick(Math.max(0, now - previous));
+    previous = now;
+    endingShownAt = game.story.lit ? (endingShownAt || now) : 0;
     renderer.draw(game);
     requestAnimationFrame(frame);
-  };
+  }
   requestAnimationFrame(frame);
 }
 
-async function start() {
-  const params = new URLSearchParams(location.search);
-  const requestedSeed = Number.parseInt(params.get('seed'), 10);
-  const seed = Number.isFinite(requestedSeed) ? requestedSeed : 1;
+async function boot() {
+  const query = new URLSearchParams(location.search);
+  const seedParam = Number.parseInt(query.get('seed'), 10);
   const audio = createAudio();
   const game = createGame(audio.play);
-  const renderer = createRenderer(await loadArt(), seed);
-  const isShotReplay = replayShot(game, params.get('shot'));
+  const renderer = createRenderer(await loadArt(), Number.isFinite(seedParam) ? seedParam : 1);
 
+  const isShotReplay = replayShot(game, query.get('shot'));
   renderer.draw(game);
   if (isShotReplay) {
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -224,11 +219,11 @@ async function start() {
     }));
   } else {
     wireInput(game, audio);
-    runLiveLoop(game, renderer);
+    runFrames(game, renderer);
   }
 }
 
-start().catch((error) => {
+boot().catch((error) => {
   document.getElementById('speaker').textContent = 'Pip';
   document.getElementById('line').textContent = 'The lighthouse artwork could not be loaded.';
   console.error(error);

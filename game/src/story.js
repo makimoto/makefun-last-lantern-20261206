@@ -1,14 +1,14 @@
 // Nona's side of the story: the current dialogue line, whether she has
-// been spoken to yet, the matches handover, the lit ending — and her
-// memory. Every notable thing Pip does is appended to an ordered action
-// log, and memories are recorded in the order they happen. Her recall
-// lines come in two shapes: an "earliest" shape used only when that
-// action really was the first thing Pip did, and a plainer shape used
-// otherwise, so she never claims something happened first when it did
-// not. She is awake and speaking from the opening frame, so no line may
-// claim Pip acted "while she slept".
+// been spoken to, the matches handover and the lit ending — and her
+// memory. Everything notable Pip does is appended to an ordered log,
+// and the memories she can recall are kept in the order they formed.
+// Recall lines come in two shapes: an "earliest" shape, used only when
+// that action really was the first thing Pip did, and a plainer shape
+// for anything later, so she never claims a first that was not one.
+// She is awake and talking from the opening frame, so no line of hers
+// may claim Pip acted while she slept.
 
-const MEMORY_LINES = {
+const RECALL = {
   portrait: {
     greeting: "I saw you stop at your father's portrait. He'd have liked that, Pip.",
     ready: "You stopped at your father's portrait. Wick and oil are ready. Take my matches.",
@@ -29,116 +29,112 @@ const MEMORY_LINES = {
   },
 };
 
-const REPAIR_ENDINGS = {
+const REPAIR_ENDING = {
   drawer: 'You turned my old key in the drawer. Look how far that little turn carried us.',
   barrel: 'You fetched the oil yourself, before the drawer. Look how far that light reaches.',
 };
 
-export function createStory() {
-  const actionLog = [];
-  const remembered = [];
-  let dialogue = {
-    speaker: 'Nona',
-    line: 'The ferry rounds the point at dawn — the lamp must burn again, Pip.',
-  };
-  let firstRepair = null;
-  let spokenTo = false;
-  let matchesGiven = false;
-  let lit = false;
+const OPENING_LINE = 'The ferry rounds the point at dawn — the lamp must burn again, Pip.';
 
-  function note(action) {
-    if (!actionLog.includes(action)) actionLog.push(action);
+export function createStory() {
+  const S = {
+    log: [],
+    memories: [],
+    line: { speaker: 'Nona', line: OPENING_LINE },
+    firstRepair: null,
+    spokenTo: false,
+    matchesGiven: false,
+    lit: false,
+  };
+
+  function logOnce(action) {
+    if (S.log.indexOf(action) === -1) S.log.push(action);
   }
 
-  function recall() {
-    const key = remembered[0];
+  function rememberOnce(action) {
+    if (S.memories.indexOf(action) === -1) S.memories.push(action);
+  }
+
+  function firstMemory() {
+    const key = S.memories[0];
     if (!key) return null;
-    const lines = MEMORY_LINES[key];
-    const earliest = actionLog[0] === key;
-    return { lines, earliest };
+    return { lines: RECALL[key], wasFirst: S.log[0] === key };
+  }
+
+  function speak(line) {
+    S.line = { speaker: 'Nona', line };
   }
 
   return {
-    get dialogue() { return dialogue; },
-    get awake() { return spokenTo; },
-    get lit() { return lit; },
-    get matchesReady() { return matchesGiven && !lit; },
-    get matchesGiven() { return matchesGiven; },
+    get dialogue() { return S.line; },
+    get awake() { return S.spokenTo; },
+    get lit() { return S.lit; },
+    get matchesReady() { return S.matchesGiven && !S.lit; },
+    get matchesGiven() { return S.matchesGiven; },
 
     say(speaker, line) {
-      dialogue = { speaker, line };
+      S.line = { speaker, line };
     },
 
     seePortrait() {
-      note('portrait');
-      if (!remembered.includes('portrait')) remembered.push('portrait');
+      logOnce('portrait');
+      rememberOnce('portrait');
     },
 
     findOil() {
-      note('oil');
-      if (!spokenTo && !remembered.includes('oil')) remembered.push('oil');
-      if (!firstRepair) firstRepair = 'barrel';
+      logOnce('oil');
+      if (!S.spokenTo) rememberOnce('oil');
+      if (!S.firstRepair) S.firstRepair = 'barrel';
     },
 
     findScissors() {
-      note('drawer');
-      if (!firstRepair) firstRepair = 'drawer';
+      logOnce('drawer');
+      if (!S.firstRepair) S.firstRepair = 'drawer';
     },
 
     serveTea() {
-      const isEarliest = actionLog.length === 0;
-      note('tea');
-      if (!remembered.includes('tea')) remembered.push('tea');
-      spokenTo = true;
-      dialogue = {
-        speaker: 'Nona',
-        line: isEarliest
-          ? 'Tea before anything else. You used to bring it to me on the dawn watch.'
-          : MEMORY_LINES.tea.greeting,
-      };
+      const nothingBefore = S.log.length === 0;
+      logOnce('tea');
+      rememberOnce('tea');
+      S.spokenTo = true;
+      speak(nothingBefore
+        ? 'Tea before anything else. You used to bring it to me on the dawn watch.'
+        : RECALL.tea.greeting);
     },
 
-    // Returns 'talk' for an ordinary conversation, or 'matches' on the
-    // visit where the lamp is ready and Nona hands the matches over.
-    // Lighting itself happens at the lamp (puzzles.js), not here.
+    // An ordinary visit returns 'talk'. The visit on which the lamp
+    // stands ready returns 'matches' as Nona hands them over; the
+    // lighting itself happens at the lamp, in puzzles.js.
     talk(ready, missing, drawerOpen) {
-      const firstConversation = !spokenTo;
-      spokenTo = true;
-      note('talk');
-      const memory = recall();
+      const firstConversation = !S.spokenTo;
+      S.spokenTo = true;
+      logOnce('talk');
+      const memory = firstMemory();
 
       if (!ready) {
-        if (firstConversation && memory) {
-          dialogue = { speaker: 'Nona', line: memory.lines.greeting };
-        } else if (firstConversation && !drawerOpen) {
-          dialogue = { speaker: 'Nona', line: "The brass key is from my apron. Try the drawer under the portrait." };
-        } else {
-          dialogue = { speaker: 'Nona', line: missing };
-        }
+        if (firstConversation && memory) speak(memory.lines.greeting);
+        else if (firstConversation && !drawerOpen) speak("The brass key is from my apron. Try the drawer under the portrait.");
+        else speak(missing);
         return 'talk';
       }
 
-      if (!matchesGiven) {
-        matchesGiven = true;
-        dialogue = {
-          speaker: 'Nona',
-          line: memory ? memory.lines.ready : 'The wick is trimmed and the lamp is full. Here, take my matches.',
-        };
+      if (!S.matchesGiven) {
+        S.matchesGiven = true;
+        speak(memory ? memory.lines.ready : 'The wick is trimmed and the lamp is full. Here, take my matches.');
         return 'matches';
       }
 
-      dialogue = { speaker: 'Nona', line: 'The matches are yours, Pip. Strike one at the lamp.' };
+      speak('The matches are yours, Pip. Strike one at the lamp.');
       return 'talk';
     },
 
-    // Called when Pip strikes a match at the prepared lamp.
+    // Pip strikes the match at the prepared lamp: the story ends, and
+    // Nona closes it by naming what she remembers best.
     lightTheLamp() {
-      lit = true;
-      const memory = recall();
-      const ending = memory
-        ? (memory.earliest ? memory.lines.endingEarliest : memory.lines.endingLater)
-        : REPAIR_ENDINGS[firstRepair];
-      dialogue = { speaker: 'Nona', line: ending };
+      S.lit = true;
+      const memory = firstMemory();
+      if (memory) speak(memory.wasFirst ? memory.lines.endingEarliest : memory.lines.endingLater);
+      else speak(REPAIR_ENDING[S.firstRepair]);
     },
   };
 }

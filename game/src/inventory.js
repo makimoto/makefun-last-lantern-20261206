@@ -1,9 +1,9 @@
-// The inventory: what Pip carries, what is currently selected, and the
-// little canvas icons drawn for each item in the HUD strip, in pickup
-// banners and in the hover tag. Pip starts with the Brass Key and the
-// Empty Oil Can; the can and the key are *replaced* as the story moves
-// (the can comes back empty after the lamp is filled, the key is spent
-// in the drawer), and the Matches only exist once Nona hands them over.
+// What Pip carries. The strip begins with the Brass Key and the Empty
+// Oil Can; items are swapped in place as the story moves — the can
+// leaves full and comes back empty once the lamp is filled, the key is
+// spent inside the drawer — and the Matches join only when Nona hands
+// them over. Each item also owns the little painter that draws its
+// icon for the HUD strip, pickup banners and the hover tag.
 
 export const ITEMS = {
   key: { name: 'Brass Key', detail: "The key from Nona's apron" },
@@ -15,46 +15,39 @@ export const ITEMS = {
 };
 
 export function createInventory() {
-  const held = ['key', 'can'];
-  let selected = null;
+  const carried = ['key', 'can'];
+  const state = { selected: null };
 
-  function deselect(item = selected) {
-    if (selected === item) selected = null;
+  function dropSelection(item = state.selected) {
+    if (state.selected === item) state.selected = null;
   }
 
   return {
-    get held() { return held; },
-    get selected() { return selected; },
-    has(item) { return held.includes(item); },
+    get held() { return carried; },
+    get selected() { return state.selected; },
+    has(item) { return carried.indexOf(item) !== -1; },
     select(item) {
-      if (held.includes(item)) selected = selected === item ? null : item;
+      if (carried.indexOf(item) === -1) return;
+      state.selected = state.selected === item ? null : item;
     },
-    clear: deselect,
+    clear: dropSelection,
     add(item) {
-      if (!held.includes(item)) held.push(item);
+      if (carried.indexOf(item) === -1) carried.push(item);
     },
     replace(item, replacement) {
-      const index = held.indexOf(item);
-      if (index < 0) return;
-      deselect(item);
-      if (replacement) held.splice(index, 1, replacement);
-      else held.splice(index, 1);
+      const at = carried.indexOf(item);
+      if (at === -1) return;
+      dropSelection(item);
+      if (replacement) carried[at] = replacement;
+      else carried.splice(at, 1);
     },
   };
 }
 
-// Icons are drawn in a 40x40 box and scaled by the canvas size, so the
-// same painter serves the 40px HUD icons and the smaller hover tag.
-export function drawItemIcon(canvas, item) {
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.save();
-  ctx.scale(canvas.width / 40, canvas.height / 40);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 2.4;
-
-  if (item === 'key') {
+// Icon painters, one per item. All work in a 40-unit box; the caller
+// scales the context, so one painter serves every icon size.
+const ICON_PAINTERS = {
+  key(ctx) {
     ctx.strokeStyle = '#f5c575';
     ctx.fillStyle = '#ac7845';
     ctx.beginPath();
@@ -72,31 +65,12 @@ export function drawItemIcon(canvas, item) {
     ctx.moveTo(27, 27);
     ctx.lineTo(31, 23);
     ctx.stroke();
-  } else if (item === 'can' || item === 'oil') {
-    ctx.strokeStyle = item === 'oil' ? '#ffdb8b' : '#a9cacc';
-    ctx.fillStyle = item === 'oil' ? '#a15f2a' : '#435e5a';
-    ctx.beginPath();
-    ctx.moveTo(6, 32);
-    ctx.lineTo(7, 19);
-    ctx.quadraticCurveTo(9, 15, 15, 15);
-    ctx.lineTo(23, 15);
-    ctx.lineTo(24, 21);
-    ctx.lineTo(34, 9);
-    ctx.lineTo(37, 10);
-    ctx.lineTo(28, 24);
-    ctx.lineTo(28, 33);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(9, 20);
-    ctx.bezierCurveTo(-1, 12, 8, 7, 16, 15);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(14, 25);
-    ctx.lineTo(21, 25);
-    ctx.stroke();
-  } else if (item === 'scissors') {
+  },
+
+  can(ctx) { paintCan(ctx, false); },
+  oil(ctx) { paintCan(ctx, true); },
+
+  scissors(ctx) {
     ctx.strokeStyle = '#efe0b3';
     ctx.beginPath();
     ctx.moveTo(12, 25);
@@ -112,7 +86,9 @@ export function drawItemIcon(canvas, item) {
     ctx.moveTo(33, 31);
     ctx.ellipse(28, 30, 5, 6, -0.7, 0, Math.PI * 2);
     ctx.stroke();
-  } else if (item === 'tea') {
+  },
+
+  tea(ctx) {
     ctx.strokeStyle = '#f1ccaa';
     ctx.fillStyle = '#834e3e';
     ctx.beginPath();
@@ -132,8 +108,10 @@ export function drawItemIcon(canvas, item) {
     ctx.moveTo(23, 15);
     ctx.bezierCurveTo(19, 12, 28, 9, 23, 5);
     ctx.stroke();
-  } else if (item === 'matches') {
-    // A small matchbox with two matches crossed over it, one already lit.
+  },
+
+  matches(ctx) {
+    // A small matchbox, two matches crossed over it, the front one lit.
     ctx.strokeStyle = '#e8b06a';
     ctx.fillStyle = '#7a4a2b';
     ctx.beginPath();
@@ -160,7 +138,45 @@ export function drawItemIcon(canvas, item) {
     ctx.beginPath();
     ctx.ellipse(25, 5.4, 1.7, 2.6, 0.5, 0, Math.PI * 2);
     ctx.fill();
-  }
+  },
+};
 
+function paintCan(ctx, full) {
+  ctx.strokeStyle = full ? '#ffdb8b' : '#a9cacc';
+  ctx.fillStyle = full ? '#a15f2a' : '#435e5a';
+  ctx.beginPath();
+  ctx.moveTo(6, 32);
+  ctx.lineTo(7, 19);
+  ctx.quadraticCurveTo(9, 15, 15, 15);
+  ctx.lineTo(23, 15);
+  ctx.lineTo(24, 21);
+  ctx.lineTo(34, 9);
+  ctx.lineTo(37, 10);
+  ctx.lineTo(28, 24);
+  ctx.lineTo(28, 33);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(9, 20);
+  ctx.bezierCurveTo(-1, 12, 8, 7, 16, 15);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(14, 25);
+  ctx.lineTo(21, 25);
+  ctx.stroke();
+}
+
+export function drawItemIcon(canvas, item) {
+  const painter = ICON_PAINTERS[item];
+  if (!painter) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  ctx.scale(canvas.width / 40, canvas.height / 40);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.4;
+  painter(ctx);
   ctx.restore();
 }
