@@ -68,7 +68,10 @@ export function createPuzzles(story, inventory) {
     lamp(item) {
       if (item === 'matches' && story.matchesGiven) {
         if (wickTrimmed && tankFilled) {
-          inventory.replace('matches');
+          // One match is struck; the box stays in Pip's pocket, so the
+          // inventory the player sees in the finale still shows it —
+          // the item must not silently vanish at the story's climax.
+          inventory.clear('matches');
           story.lightTheLamp();
           return { sound: 'light' };
         }
